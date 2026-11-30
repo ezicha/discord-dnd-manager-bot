@@ -7,6 +7,7 @@ import asyncio
 import logging
 from cogs.menu import describe_error
 from db.connection import close_db, init_db
+from net_proxy import check_proxy_reachable, describe_proxy, make_connector, parse_proxy_url
 
 load_dotenv()
 
@@ -96,8 +97,22 @@ async def on_app_command_error(interaction: discord.Interaction, error: discord.
         # по таймауту) — тут уже ничего не поделать, просто не роняем бота.
         pass
 
+async def setup_proxy():
+    """Если в .env задан DISCORD_PROXY — бот ходит в Discord через него
+    (см. net_proxy.py). Не задан — подключение напрямую, как раньше."""
+    proxy_url = parse_proxy_url(os.getenv("DISCORD_PROXY"))
+    if proxy_url is None:
+        return
+    await check_proxy_reachable(proxy_url)
+    # discord.py создаёт своё подключение при входе, только если не задано
+    # готовое; подменяем его до bot.start().
+    bot.http.connector = make_connector(proxy_url)
+    logger.info("Подключение к Discord через прокси %s", describe_proxy(proxy_url))
+
+
 async def main():
     try:
+        await setup_proxy()
         async with bot:
             await init_db()
             await bot.load_extension("cogs.cmpgn.campaigns")
