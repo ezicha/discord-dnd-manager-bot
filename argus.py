@@ -59,6 +59,31 @@ MAX_RATELIMIT_WAIT_SECONDS = 30
 bot = commands.Bot(command_prefix="!", intents=intents, max_ratelimit_timeout=MAX_RATELIMIT_WAIT_SECONDS)
 
 
+_startup_announced = False
+
+
+async def announce_startup():
+    """Если в .env задан STARTUP_CHANNEL_ID — после запуска бот пишет в этот
+    канал, что он поднялся и каким путём подключён. Не задан — молчит.
+    on_ready срабатывает и при переподключениях, поэтому пишем один раз."""
+    global _startup_announced
+    if _startup_announced:
+        return
+    _startup_announced = True
+    raw = os.getenv("STARTUP_CHANNEL_ID", "").strip()
+    if not raw:
+        return
+    try:
+        channel_id = int(raw)
+        channel = bot.get_channel(channel_id) or await bot.fetch_channel(channel_id)
+        proxy_url = parse_proxy_url(os.getenv("DISCORD_PROXY"))
+        route = f"через прокси {describe_proxy(proxy_url)}" if proxy_url else "напрямую"
+        await channel.send(f"Аргус запущен. Подключение к Discord: {route}.")
+    except Exception as e:
+        # Уведомление не должно ронять бота: например, нет прав писать в канал.
+        logger.warning("Не удалось отправить сообщение о запуске: %r", e)
+
+
 @bot.event
 async def on_ready():
     print(f"Бот запущен как {bot.user} (ID: {bot.user.id})")
@@ -69,6 +94,7 @@ async def on_ready():
         print(names)
     except Exception as e:
         print(f"Ошибка синхронизации команд: {e}")
+    await announce_startup()
 
 
 @bot.tree.command(name="тык", description="Проверка, что бот жив")
