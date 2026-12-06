@@ -1,8 +1,12 @@
 import asyncio
+import logging
+import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 import aiosqlite
+
+logger = logging.getLogger("argus")
 
 # Путь считается от папки проекта (на уровень выше папки db/), а не от папки,
 # из которой запущен бот, — иначе при запуске из другого места бот создал бы
@@ -69,8 +73,57 @@ async def transaction():
         await db.commit()
 
 
+# Миграции схемы: (версия, описание, SQL-команды). Версия хранится в самой базе
+# (PRAGMA user_version). Уже применённые шаги не повторяются.
+# Правила: новые шаги — только в конец списка, с версией на 1 больше
+# предыдущей; уже выпущенный шаг не менять — вместо этого добавлять новый.
+MIGRATIONS: list[tuple[int, str, list[str]]] = [
+    (
+        1,
+        "уникальный индекс на campaign_channels.discord_channel_id",
+        [
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_campaign_channels_discord_channel_id "
+            "ON campaign_channels (discord_channel_id)",
+        ],
+    ),
+]
+
+
+async def run_migrations() -> None:
+    """Применяет недостающие миграции по порядку. Не роняет бота: если шаг
+    не удался (например, в базе есть дубли и уникальный индекс не создаётся),
+    пишет ERROR, оставляет версию прежней и останавливается — следующие шаги
+    не применяются, всё остальное работает как раньше, а при следующем
+    запуске бот попробует этот шаг снова.
+    """
+    db = await get_connection()
+    cursor = await db.execute("PRAGMA user_version")
+    current = (await cursor.fetchone())[0]
+
+    for version, description, statements in sorted(MIGRATIONS, key=lambda m: m[0]):
+        if version <= current:
+            continue
+        try:
+            async with transaction() as db:
+                # Явный BEGIN: без него SQLite применяет команды изменения
+                # схемы сразу, и откат при сбое их бы не отменил.
+                await db.execute("BEGIN")
+                for statement in statements:
+                    await db.execute(statement)
+                await db.execute(f"PRAGMA user_version = {int(version)}")
+        except sqlite3.Error:
+            logger.exception(
+                "Миграция БД №%s (%s) не применена — бот продолжает работать "
+                "на прежней схеме, повтор при следующем запуске",
+                version, description,
+            )
+            return
+        logger.info("Миграция БД №%s применена: %s", version, description)
+
+
 async def init_db() -> None:
-    """Создаёт все таблицы, если их ещё нет. Вызывается один раз при старте бота."""
+    """Создаёт все таблицы, если их ещё нет, и применяет миграции схемы.
+    Вызывается один раз при старте бота."""
     async with transaction() as db:
         await db.execute("""
             CREATE TABLE IF NOT EXISTS campaigns (
@@ -116,6 +169,11 @@ async def init_db() -> None:
                 created_at TEXT NOT NULL
             )
         """)
+
+       
+    # После блока выше, не внутри него: замок записи не повторный, а
+    # run_migrations сама открывает transaction().
+    await run_migrations()
 
 
 async def close_db() -> None:
