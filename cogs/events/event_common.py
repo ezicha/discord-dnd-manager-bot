@@ -21,7 +21,7 @@ from core.dates import (  # noqa: F401
     week_dates,
     week_start_for,
 )
-from db.campaigns_db import get_campaign_id_by_category
+from db.campaigns_db import get_active_campaign_by_category
 from db.events_db import delete_event_record, get_event_record
 
 import discord
@@ -86,30 +86,50 @@ async def rollback_created_event(event, announce_message) -> None:
         logger.warning("Откат события: не удалось удалить событие %s: %r", event.id, e)
 
 
-def get_campaign_for_channel(channel: discord.abc.GuildChannel) -> str | None:
-    """Определяет кампанию по каналу вызова команды: название категории == название кампании."""
-    category = channel.category
-    return category.name if category else None
+CAMPAIGN_NOT_FOUND_MESSAGE = (
+    "Не нашёл эту кампанию в базе бота. Команда работает внутри каналов кампании. "
+    "Если это канал кампании — бот записывает такие кампании сам при запуске и раз в "
+    "неделю; если ошибка повторяется, напиши администратору бота."
+)
 
 
-async def get_campaign_id_for_channel(channel: discord.abc.GuildChannel) -> int | None:
-    """campaign_id из БД по категории канала — нужен для record_event при создании события."""
+async def get_campaign_for_channel(channel: discord.abc.GuildChannel) -> dict | None:
+    """Активная кампания из БД по категории канала вызова команды (по ID категории,
+    а не по названию — переименование категории или роли ничего не ломает).
+    None — если у канала нет категории или такой кампании нет в БД."""
     category = channel.category
     if category is None:
         return None
-    return await get_campaign_id_by_category(category.id)
+    return await get_active_campaign_by_category(category.id)
 
 
-def user_role_in_campaign(member: discord.Member, campaign_name: str) -> str | None:
-    """Возвращает "gm", "player" или None. Роль ГМа — "ГМ: <campaign_name>", роль игрока — "<campaign_name>"."""
-    gm_role_name = f"ГМ: {campaign_name}"
-    player_role_name = campaign_name
-    role_names = {role.name for role in member.roles}
-    if gm_role_name in role_names:
+def user_role_in_campaign(member: discord.Member, campaign: dict) -> str | None:
+    """Возвращает "gm", "player" или None — по ID ролей кампании из БД
+    (gm_role_id и player_role_id), а не по названиям ролей."""
+    role_ids = {role.id for role in member.roles}
+    if campaign["gm_role_id"] in role_ids:
         return "gm"
-    if player_role_name in role_names:
+    if campaign["player_role_id"] in role_ids:
         return "player"
     return None
+
+
+async def resolve_campaign(interaction: discord.Interaction) -> dict | None:
+    """Кампания из БД по каналу вызова команды. Если кампании нет в БД или
+    пользователь в ней не состоит — сама отвечает ему и возвращает None
+    (вызывающему остаётся просто выйти)."""
+    campaign = await get_campaign_for_channel(interaction.channel)
+    if campaign is None:
+        logger.warning(
+            "/event: кампания не найдена в БД (канал id %s, категория id %s)",
+            interaction.channel_id, getattr(interaction.channel, "category_id", None),
+        )
+        await interaction.response.send_message(CAMPAIGN_NOT_FOUND_MESSAGE, ephemeral=True)
+        return None
+    if user_role_in_campaign(interaction.user, campaign) is None:
+        await interaction.response.send_message("Ты не состоишь в этой кампании.", ephemeral=True)
+        return None
+    return campaign
 
 
 
@@ -188,16 +208,16 @@ async def edit_scheduled_event(
         return None, f"Discord отклонил запрос: {e}"
 
 
-def can_manage_event(member: discord.Member, campaign_name: str, creator_id: int | None) -> bool:
+def can_manage_event(member: discord.Member, campaign: dict, creator_id: int | None) -> bool:
     """ГМ кампании или тот, кто создал это конкретное событие, может им управлять (редактировать/отменять)."""
-    is_gm = user_role_in_campaign(member, campaign_name) == "gm"
+    is_gm = user_role_in_campaign(member, campaign) == "gm"
     is_creator = creator_id is not None and creator_id == member.id
     return is_gm or is_creator
     
 
-def get_campaign_role(guild: discord.Guild, campaign_name: str) -> discord.Role | None:
-    """Роль игроков-участников кампании (название совпадает с названием кампании)."""
-    return discord.utils.get(guild.roles, name=campaign_name)
+def get_campaign_role(guild: discord.Guild, campaign: dict) -> discord.Role | None:
+    """Роль игроков-участников кампании — по player_role_id из БД. None, если роль удалена."""
+    return guild.get_role(campaign["player_role_id"])
 
 
 def build_event_announcement_embed(campaign_name: str, event: discord.ScheduledEvent) -> discord.Embed:

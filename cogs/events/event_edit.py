@@ -10,7 +10,7 @@ import discord
 from cogs.menu import Menu
 
 from db.events_db import get_event_record
-from .event_common import SERVER_TZ, can_manage_event, get_campaign_id_for_channel
+from .event_common import SERVER_TZ, can_manage_event
 from .event_create import EventCreateView
 
 
@@ -19,11 +19,13 @@ class EventEditSelect(discord.ui.Select):
         self,
         parent_view: "EventEditSelectView",
         campaign_name: str,
+        campaign: dict,
         text_channels: list[discord.TextChannel],
         events: list[discord.ScheduledEvent],
     ):
         self.parent_view = parent_view
         self.campaign_name = campaign_name
+        self.campaign = campaign
         self.text_channels = text_channels
         self._events_by_id = {str(ev.id): ev for ev in events}
         options = [
@@ -40,7 +42,7 @@ class EventEditSelect(discord.ui.Select):
         event = self._events_by_id[self.values[0]]
         record = await get_event_record(event.id)
         creator_id = record["creator_id"] if record else None
-        if not can_manage_event(interaction.user, self.campaign_name, creator_id):
+        if not can_manage_event(interaction.user, self.campaign, creator_id):
             await interaction.response.send_message(
                 "Редактировать это событие может только ГМ кампании или тот, кто его создал.",
                 ephemeral=True,
@@ -51,11 +53,10 @@ class EventEditSelect(discord.ui.Select):
         all_channels = category.channels if category else []
         voice_channels = [ch for ch in all_channels if isinstance(ch, discord.VoiceChannel)]
 
-        campaign_id = await get_campaign_id_for_channel(interaction.channel)
         old_channel_id = record["announcement_channel_id"] if record else None
 
         view = EventCreateView(
-            self.campaign_name, campaign_id, voice_channels, self.text_channels, interaction.user,
+            self.campaign_name, self.campaign, voice_channels, self.text_channels, interaction.user,
             existing_event=event,
             existing_announcement_channel_id=old_channel_id,
         )
@@ -67,13 +68,14 @@ class EventEditSelectView(Menu):
     def __init__(
         self,
         campaign_name: str,
+        campaign: dict,
         text_channels: list[discord.TextChannel],
         events: list[discord.ScheduledEvent],
         requester: discord.Member,
     ):
         super().__init__(timeout=300)
         self.requester = requester
-        self.add_item(EventEditSelect(self, campaign_name, text_channels, events))
+        self.add_item(EventEditSelect(self, campaign_name, campaign, text_channels, events))
 
     async def check_user(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.requester.id:

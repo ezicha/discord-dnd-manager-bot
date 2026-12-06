@@ -161,6 +161,14 @@ class ResurrectModal(discord.ui.Modal, title="Вернуть кампанию и
             )
             return
 
+        existing_gm_role = discord.utils.get(guild.roles, name=f"{GM_ROLE_PREFIX}{final_name}")
+        if existing_gm_role and (self.gm_role is None or existing_gm_role.id != self.gm_role.id):
+            await interaction.response.send_message(
+                f"Роль **{GM_ROLE_PREFIX}{final_name}** уже занята другой кампанией. Попробуй другое название.",
+                ephemeral=True
+            )
+            return
+
         await start_action(interaction, f"Возвращаю кампанию **{final_name}** из архива…")
         restored = []
         current = None  # канал, на котором остановились, если что-то пошло не так

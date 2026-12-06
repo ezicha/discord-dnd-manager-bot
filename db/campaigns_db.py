@@ -301,10 +301,11 @@ async def move_campaign_channel(discord_channel_id: int, new_campaign_id: int) -
 
 async def get_active_campaign_by_category(category_id: int) -> dict | None:
     """Активная кампания по id её категории (с player_role_id — он нужен,
-    чтобы понять по правам канала, «только ГМ» ли он). None — если нет."""
+    чтобы понять по правам канала, «только ГМ» ли он, — и gm_role_id, по
+    которому определяют ГМа). None — если нет."""
     db = await get_connection()
     cursor = await db.execute(
-        "SELECT id, guild_id, name, category_id, player_role_id FROM campaigns "
+        "SELECT id, guild_id, name, category_id, gm_role_id, player_role_id FROM campaigns "
         "WHERE category_id = ? AND status = 'active'",
         (category_id,),
     )

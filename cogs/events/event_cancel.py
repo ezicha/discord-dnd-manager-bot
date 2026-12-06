@@ -30,7 +30,7 @@ class EventCancelSelect(discord.ui.Select):
         event = self._events_by_id[self.values[0]]
         record = await get_event_record(event.id)
         creator_id = record["creator_id"] if record else None
-        if not can_manage_event(interaction.user, self.parent_view.campaign_name, creator_id):
+        if not can_manage_event(interaction.user, self.parent_view.campaign, creator_id):
             await interaction.response.send_message(
                 "Отменить это событие может только ГМ кампании или тот, кто его создал.",
                 ephemeral=True,
@@ -75,9 +75,10 @@ class DeclineCancelButton(discord.ui.Button):
 
 
 class EventCancelView(Menu):
-    def __init__(self, campaign_name: str, events: list[discord.ScheduledEvent], requester: discord.Member):
+    def __init__(self, campaign_name: str, campaign: dict, events: list[discord.ScheduledEvent], requester: discord.Member):
         super().__init__(timeout=300)
         self.campaign_name = campaign_name
+        self.campaign = campaign
         self.events = events
         self.requester = requester
         self.selected_event: discord.ScheduledEvent | None = None

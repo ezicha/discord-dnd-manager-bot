@@ -10,11 +10,9 @@ from db.events_db import delete_event_record, get_all_event_records
 from .event_common import (
     build_event_preview_embed,
     generate_calendar_text_for_week,
-    get_campaign_for_channel,
-    get_campaign_id_for_channel,
     logger,
     remove_event_announcement_and_record,
-    user_role_in_campaign,
+    resolve_campaign,
 )
 from .event_create import EventCreateView
 from .event_cancel import EventCancelView
@@ -28,18 +26,12 @@ class EventGroup(app_commands.Group):
     @app_commands.command(name="create", description="Создать событие (сессию) для текущей кампании")
     async def create(self, interaction: discord.Interaction):
         try:
-            campaign_name = get_campaign_for_channel(interaction.channel)
-            if campaign_name is None:
-                await interaction.response.send_message(
-                    "Эта команда вызывается внутри канала кампании.", ephemeral=True
-                )
+            campaign = await resolve_campaign(interaction)
+            if campaign is None:
                 return
-
-            if user_role_in_campaign(interaction.user, campaign_name) is None:
-                await interaction.response.send_message(
-                    "Ты не состоишь в этой кампании.", ephemeral=True
-                )
-                return
+            # Название для показа — из категории (его видят в Discord); сама
+            # кампания и права определяются по ID из БД.
+            campaign_name = interaction.channel.category.name
 
             category = interaction.channel.category
             all_channels = category.channels if category else []
@@ -52,24 +44,7 @@ class EventGroup(app_commands.Group):
                 )
                 return
 
-            campaign_id = await get_campaign_id_for_channel(interaction.channel)
-            if campaign_id is None:
-                # Кампании нет в БД — событие не к чему привязать. Отказываем
-                # заранее, пока в Discord ещё ничего не создано. Сверка кампаний
-                # сама запишет такую кампанию в БД при следующем проходе.
-                logger.warning(
-                    "/event create: кампания «%s» (категория id %s) не найдена в БД",
-                    campaign_name, interaction.channel.category_id,
-                )
-                await interaction.response.send_message(
-                    f"Кампания «{campaign_name}» не записана в базе бота, поэтому создать событие "
-                    "пока нельзя. Бот записывает такие кампании сам при запуске и раз в неделю — "
-                    "если ошибка повторяется, напиши администратору бота.",
-                    ephemeral=True,
-                )
-                return
-
-            view = EventCreateView(campaign_name, campaign_id, voice_channels, text_channels, interaction.user)
+            view = EventCreateView(campaign_name, campaign, voice_channels, text_channels, interaction.user)
             embed = build_event_preview_embed(
                 campaign_name, None, None, None,
                 voice_channels[0] if len(voice_channels) == 1 else None, None,
@@ -89,18 +64,12 @@ class EventGroup(app_commands.Group):
     @app_commands.command(name="edit", description="Редактировать событие (сессию) кампании")
     async def edit(self, interaction: discord.Interaction):
         try:
-            campaign_name = get_campaign_for_channel(interaction.channel)
-            if campaign_name is None:
-                await interaction.response.send_message(
-                    "Эта команда вызывается внутри канала кампании.", ephemeral=True
-                )
+            campaign = await resolve_campaign(interaction)
+            if campaign is None:
                 return
-
-            if user_role_in_campaign(interaction.user, campaign_name) is None:
-                await interaction.response.send_message(
-                    "Ты не состоишь в этой кампании.", ephemeral=True
-                )
-                return
+            # Название для показа — из категории (его видят в Discord); сама
+            # кампания и права определяются по ID из БД.
+            campaign_name = interaction.channel.category.name
 
             category = interaction.channel.category
             all_channels = category.channels if category else []
@@ -119,7 +88,7 @@ class EventGroup(app_commands.Group):
                 return
             events.sort(key=lambda e: e.start_time)
 
-            view = EventEditSelectView(campaign_name, text_channels, events, interaction.user)
+            view = EventEditSelectView(campaign_name, campaign, text_channels, events, interaction.user)
             await interaction.response.send_message(
                 "Выбери событие, которое нужно отредактировать:", view=view, ephemeral=True
             )
@@ -136,18 +105,12 @@ class EventGroup(app_commands.Group):
     @app_commands.command(name="cancel", description="Отменить событие (сессию) кампании")
     async def cancel(self, interaction: discord.Interaction):
         try:
-            campaign_name = get_campaign_for_channel(interaction.channel)
-            if campaign_name is None:
-                await interaction.response.send_message(
-                    "Эта команда вызывается внутри канала кампании.", ephemeral=True
-                )
+            campaign = await resolve_campaign(interaction)
+            if campaign is None:
                 return
-
-            if user_role_in_campaign(interaction.user, campaign_name) is None:
-                await interaction.response.send_message(
-                    "Ты не состоишь в этой кампании.", ephemeral=True
-                )
-                return
+            # Название для показа — из категории (его видят в Discord); сама
+            # кампания и права определяются по ID из БД.
+            campaign_name = interaction.channel.category.name
 
             category = interaction.channel.category
             voice_channel_ids = {
@@ -166,7 +129,7 @@ class EventGroup(app_commands.Group):
                 return
             events.sort(key=lambda e: e.start_time)
 
-            view = EventCancelView(campaign_name, events, interaction.user)
+            view = EventCancelView(campaign_name, campaign, events, interaction.user)
             await interaction.response.send_message(
                 "Выбери событие, которое нужно отменить:", view=view, ephemeral=True
             )

@@ -206,7 +206,7 @@ class CreateEventButton(discord.ui.Button):
             announce_channel_id = None
             announce_message_id = None
             if v.selected_announce_channel is not None:
-                role = get_campaign_role(interaction.guild, v.campaign_name)
+                role = get_campaign_role(interaction.guild, v.campaign)
                 content = role.mention if role else None
                 announce_embed = build_event_announcement_embed(v.campaign_name, event)
                 announce_message = await v.selected_announce_channel.send(content=content, embed=announce_embed)
@@ -281,7 +281,7 @@ class CreateEventButton(discord.ui.Button):
 
             new_message_id = None
             if v.selected_announce_channel is not None:
-                role = get_campaign_role(interaction.guild, v.campaign_name)
+                role = get_campaign_role(interaction.guild, v.campaign)
                 content = role.mention if role else None
                 announce_embed = build_event_announcement_embed(v.campaign_name, updated_event)
                 new_message = await v.selected_announce_channel.send(content=content, embed=announce_embed)
@@ -317,7 +317,7 @@ class EventCreateView(Menu):
     def __init__(
         self,
         campaign_name: str,
-        campaign_id: int | None,
+        campaign: dict,
         voice_channels: list[discord.VoiceChannel],
         text_channels: list[discord.TextChannel],
         requester: discord.Member,
@@ -325,8 +325,9 @@ class EventCreateView(Menu):
         existing_announcement_channel_id: int | None = None,
     ):
         super().__init__(timeout=600)
-        self.campaign_name = campaign_name
-        self.campaign_id = campaign_id
+        self.campaign_name = campaign_name  # название для показа (из категории)
+        self.campaign = campaign            # запись кампании из БД: права и роли — по её ID
+        self.campaign_id = campaign["id"]
         self.voice_channels = voice_channels
         self.text_channels = text_channels
         self.requester = requester
