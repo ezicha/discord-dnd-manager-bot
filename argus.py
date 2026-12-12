@@ -86,14 +86,14 @@ async def announce_startup():
 
 @bot.event
 async def on_ready():
-    print(f"Бот запущен как {bot.user} (ID: {bot.user.id})")
+    logger.info("Бот запущен как %s (ID: %s)", bot.user, bot.user.id)
     try:
         synced = await bot.tree.sync()
-        print(f"Синхронизировано {len(synced)} слэш-команд:")
         names = [c.name for c in synced]
-        print(names)
-    except Exception as e:
-        print(f"Ошибка синхронизации команд: {e}")
+        logger.info("Синхронизировано %d слэш-команд: %s", len(synced), names)
+    except Exception:
+        # logger.exception пишет ошибку вместе с traceback — видно, где именно упало.
+        logger.exception("Ошибка синхронизации команд")
     await announce_startup()
 
 
