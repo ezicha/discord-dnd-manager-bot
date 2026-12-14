@@ -89,6 +89,21 @@ def make_connector(url: str) -> aiohttp.BaseConnector:
     """
     # Импорт здесь, а не наверху файла: библиотека нужна только при
     # включённом прокси, без неё бот по-прежнему запускается напрямую.
-    from aiohttp_socks import ProxyConnector
+    from aiohttp_socks import ProxyConnector, ProxyError as AiohttpSocksError
+    from python_socks import ProxyError as PythonSocksError
 
-    return ProxyConnector.from_url(url, limit=0)
+    class RetryableProxyConnector(ProxyConnector):
+        """Отказ прокси («Host unreachable» и т.п.) — обычная сетевая ошибка.
+
+        discord.py при потере связи переподключается сам, но только если ошибка
+        — OSError или aiohttp.ClientError. ProxyError — ни то ни другое, поэтому
+        без этого пересчёта бот при обрыве связи завершался и ждал перезапуска.
+        """
+
+        async def connect(self, req, traces, timeout):
+            try:
+                return await super().connect(req, traces, timeout)
+            except (AiohttpSocksError, PythonSocksError) as e:
+                raise aiohttp.ClientConnectionError(f"Прокси не смог подключиться: {e}") from e
+
+    return RetryableProxyConnector.from_url(url, limit=0)
